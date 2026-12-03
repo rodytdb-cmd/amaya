@@ -69,7 +69,7 @@ form button{border:0;border-radius:14px;padding:0 18px;background:#7c3aed;color:
 {
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{return localStorage.getItem('amaya_'+k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem('amaya_'+k,v)}catch(e){}}};
-const MODELS={claude:'claude-haiku-5-5',gemini:'gemini-2.5-flash'};
+const MODELS={claude:'claude-haiku-5-5',gemini:'gemini-3.5-flash-lite'};
 const SYS='Eres Amaya, una asistente cálida, cercana y con algo de humor. Hablas en español latino. Tus respuestas se leen en voz alta, así que sé breve (1 a 3 frases), natural y sin listas, emojis ni símbolos.';
 let cfg={prov:store.get('prov','claude'),key:store.get('key',''),model:store.get('model',''),voice:store.get('voice','')};
 let history=[];
