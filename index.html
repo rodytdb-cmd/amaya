@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#05040d">
+<title>Amaya</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+/* VOICE: íntima, nocturna, viva
+   IDEA: el alma de Amaya, una esfera de luz que respira
+   PICTURE: la esfera ocupa media pantalla y cambia con cada estado
+   COLOUR and TYPE: noche #05040d, luz violeta/cian; Outfit
+   LAYOUT: título pequeño arriba, esfera al centro, estado y barra abajo */
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;500&display=swap');
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#05040d;color:#ece9ff;font:16px/1.5 Outfit,system-ui,sans-serif;overflow:hidden}
+#app{height:100%;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 18px}
+h1{margin:0;font-weight:300;font-size:22px;letter-spacing:.5px}
+.ico{width:44px;height:44px;border:0;border-radius:50%;background:#ffffff10;color:#ece9ff;font-size:20px}
+#stage{flex:1;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:manipulation}
+#info{text-align:center;padding:0 22px;min-height:120px}
+#state{font-size:14px;opacity:.65}
+#said{font-size:15px;opacity:.75;margin-top:6px}
+#reply{font-size:18px;margin-top:6px;max-height:84px;overflow:auto}
+form{display:flex;gap:8px;padding:10px 14px 16px}
+input,select{font:16px Outfit,system-ui,sans-serif;color:#ece9ff;background:#ffffff0d;border:1px solid #ffffff22;border-radius:14px;padding:12px 14px;width:100%}
+input:focus,select:focus,button:focus-visible{outline:2px solid #a78bfa;outline-offset:2px}
+form button{border:0;border-radius:14px;padding:0 18px;background:#7c3aed;color:#fff;font:500 16px Outfit,sans-serif}
+#cfg{position:fixed;inset:0;background:#05040de8;display:none;align-items:center;justify-content:center;padding:18px}
+#cfg.on{display:flex}
+.box{width:100%;max-width:420px;background:#120f24;border:1px solid #ffffff1a;border-radius:20px;padding:20px;display:grid;gap:12px}
+.box h2{margin:0;font-weight:500;font-size:20px}
+.box label{font-size:13px;opacity:.75;display:grid;gap:4px}
+.box small{opacity:.6;font-size:13px}
+.row{display:flex;gap:8px}.row button{flex:1;height:46px;border:0;border-radius:14px;font:500 16px Outfit,sans-serif}
+.ok{background:#7c3aed;color:#fff}.no{background:#ffffff14;color:#ece9ff}
+@media (prefers-reduced-motion:reduce){#reply{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header><h1>Amaya</h1><button class="ico" id="gear" aria-label="Ajustes">⚙</button></header>
+  <div id="stage"><canvas id="c" aria-label="Esfera de Amaya. Toca para hablar"></canvas></div>
+  <div id="info">
+    <div id="state">Toca la esfera para hablar</div>
+    <div id="said"></div>
+    <div id="reply"></div>
+  </div>
+  <form id="f"><input id="txt" placeholder="O escríbele aquí…" autocomplete="off"><button>Enviar</button></form>
+</div>
+
+<div id="cfg"><div class="box">
+  <h2>Ajustes de Amaya</h2>
+  <label>Cerebro (IA)
+    <select id="prov"><option value="claude">Claude (Anthropic)</option><option value="gemini">Gemini (Google)</option></select></label>
+  <label>Clave de la API<input id="key" type="password" placeholder="Pega aquí tu clave"></label>
+  <label>Modelo<input id="model"></label>
+  <label>Voz<select id="voice"></select></label>
+  <small>Sin clave, Amaya igual responde la hora, la fecha, "abre YouTube" o "busca…". La clave se guarda solo en este teléfono.</small>
+  <div class="row"><button class="no" id="test" type="button">Probar voz</button><button class="ok" id="save" type="button">Guardar</button></div>
+</div></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{return localStorage.getItem('amaya_'+k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem('amaya_'+k,v)}catch(e){}}};
+const MODELS={claude:'claude-haiku-5-5',gemini:'gemini-2.5-flash'};
+const SYS='Eres Amaya, una asistente cálida, cercana y con algo de humor. Hablas en español latino. Tus respuestas se leen en voz alta, así que sé breve (1 a 3 frases), natural y sin listas, emojis ni símbolos.';
+let cfg={prov:store.get('prov','claude'),key:store.get('key',''),model:store.get('model',''),voice:store.get('voice','')};
+let history=[];
+
+/* ---------- Esfera ---------- */
+const cv=$('c'),ctx=cv.getContext('2d');
+const HUE={idle:262,listen:190,think:35,speak:300};
+let mode='idle',hue=262,level=.15,bump=0,W=0,H=0,dpr=1;
+const parts=Array.from({length:70},()=>({a:Math.random()*6.283,r:1.25+Math.random()*.9,s:(.1+Math.random()*.3)*(Math.random()<.5?-1:1),z:Math.random()}));
+const fit=()=>{dpr=Math.min(devicePixelRatio||1,2);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)};
+const ro=new ResizeObserver(fit);ro.observe(cv);
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function blob(cx,cy,R,t,ph,amp,h,a){
+  ctx.beginPath();
+  for(let i=0;i<=120;i++){
+    const an=i/120*6.283;
+    const d=Math.sin(an*3+t*1.3+ph)*.5+Math.sin(an*5-t*1.9+ph*2)*.3+Math.sin(an*2+t*.7)*.4;
+    const r=R*(1+d*amp);
+    const x=cx+Math.cos(an)*r,y=cy+Math.sin(an)*r;
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+  }
+  const g=ctx.createRadialGradient(cx-R*.25,cy-R*.3,R*.05,cx,cy,R*1.2);
+  g.addColorStop(0,`hsla(${h},100%,92%,${a})`);g.addColorStop(.45,`hsla(${h},90%,62%,${a*.8})`);g.addColorStop(1,`hsla(${h+40},90%,40%,0)`);
+  ctx.fillStyle=g;ctx.fill();
+}
+function frame(ms){
+  const t=still?0:ms/1000;
+  let target={idle:.15+Math.sin(t*1.2)*.05,listen:.55+Math.sin(t*4)*.1,think:.35,speak:.35+Math.abs(Math.sin(t*11))*.35}[mode];
+  target+=bump;bump*=.9;
+  level+=(target-level)*.12;
+  let dh=HUE[mode]-hue;hue+=dh*.05;
+  ctx.clearRect(0,0,W,H);
+  const cx=W/2,cy=H/2,R=Math.min(W,H)*.26*(1+level*.18);
+  const glow=ctx.createRadialGradient(cx,cy,R*.4,cx,cy,R*2.4);
+  glow.addColorStop(0,`hsla(${hue},90%,60%,${.25+level*.3})`);glow.addColorStop(1,'hsla(0,0%,0%,0)');
+  ctx.fillStyle=glow;ctx.fillRect(0,0,W,H);
+  ctx.globalCompositeOperation='lighter';
+  const amp=.04+level*.14,spin=mode==='think'?t*3:t;
+  blob(cx,cy,R,spin,0,amp,hue,.9);
+  blob(cx,cy,R*.92,spin*1.3,2.1,amp*1.2,hue+35,.55);
+  blob(cx,cy,R*.8,-spin*1.1,4.2,amp*1.4,hue-30,.45);
+  for(const p of parts){
+    p.a+=p.s*.01*(1+level*3);
+    const rr=R*(p.r+Math.sin(t+p.z*9)*.05);
+    ctx.fillStyle=`hsla(${hue+p.z*60},100%,80%,${.25+p.z*.6})`;
+    ctx.beginPath();ctx.arc(cx+Math.cos(p.a)*rr,cy+Math.sin(p.a)*rr*.85,.8+p.z*1.8,0,6.283);ctx.fill();
+  }
+  ctx.globalCompositeOperation='source-over';
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ---------- Voz (hablar) ---------- */
+let voices=[];
+function loadVoices(){
+  voices=speechSynthesis.getVoices().filter(v=>v.lang.toLowerCase().startsWith('es'));
+  $('voice').innerHTML=voices.map((v,i)=>`<option value="${i}">${v.name.replace(/[<>&"]/g,'')} (${v.lang})</option>`).join('')||'<option>Sin voces en español</option>';
+  const i=voices.findIndex(v=>v.name===cfg.voice);
+  $('voice').value=i>=0?i:Math.max(0,voices.findIndex(v=>/dalia|es-mx|es-us|es_us|es_mx/i.test(v.name+v.lang)));
+}
+if('speechSynthesis' in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
+function pickVoice(){return voices.find(v=>v.name===cfg.voice)||voices[+$('voice').value]||null}
+function speak(text){
+  return new Promise(res=>{
+    if(!('speechSynthesis' in window)){res();return}
+    speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(text);
+    const v=pickVoice();if(v){u.voice=v;u.lang=v.lang}else u.lang='es-US';
+    u.rate=1;u.pitch=1.05;
+    u.onstart=()=>setMode('speak');
+    u.onboundary=()=>{bump=.25};
+    u.onend=u.onerror=()=>{setMode('idle');res()};
+    speechSynthesis.speak(u);
+  });
+}
+
+/* ---------- Estado ---------- */
+const LABEL={idle:'Toca la esfera para hablar',listen:'Te escucho…',think:'Pensando…',speak:'Amaya habla'};
+function setMode(m){mode=m;$('state').textContent=LABEL[m]}
+
+/* ---------- Escuchar ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,listening=false;
+function listen(){
+  if(!SR){$('state').textContent='Este navegador no reconoce voz. Usa Chrome o escribe abajo.';return}
+  if(listening){rec.stop();return}
+  speechSynthesis.cancel();
+  rec=new SR();rec.lang='es-US';rec.interimResults=true;rec.maxAlternatives=1;
+  let final='';
+  rec.onstart=()=>{listening=true;setMode('listen');$('said').textContent=''};
+  rec.onresult=e=>{let s='';for(const r of e.results){s+=r[0].transcript;if(r.isFinal)final=s}$('said').textContent='Tú: '+s;bump=.15};
+  rec.onerror=e=>{listening=false;setMode('idle');$('state').textContent=e.error==='not-allowed'?'Permite el micrófono para hablarle a Amaya':'No te escuché bien, toca otra vez'};
+  rec.onend=()=>{listening=false;if(final.trim())handle(final.trim());else if(mode==='listen')setMode('idle')};
+  rec.start();
+}
+cv.addEventListener('click',listen);
+
+/* ---------- Órdenes del teléfono (sin gastar crédito) ---------- */
+const APPS={youtube:'https://m.youtube.com',whatsapp:'https://wa.me/',facebook:'https://m.facebook.com',mapa:'https://maps.google.com',mapas:'https://maps.google.com',maps:'https://maps.google.com',gmail:'https://mail.google.com',correo:'https://mail.google.com',google:'https://www.google.com',instagram:'https://www.instagram.com',tiktok:'https://www.tiktok.com'};
+function local(raw){
+  const t=raw.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[¿?¡!.,]/g,'').trim();
+  const now=new Date();
+  if(/\bque hora\b|\bla hora\b/.test(t))return{say:'Son las '+now.toLocaleTimeString('es',{hour:'numeric',minute:'2-digit'})};
+  if(/\bque dia\b|\bfecha\b/.test(t))return{say:'Hoy es '+now.toLocaleDateString('es',{weekday:'long',day:'numeric',month:'long'})};
+  let m=t.match(/^(?:amaya )?(?:abre|abrir|abreme)\s+(?:el |la |los )?(\w+)/);
+  if(m&&APPS[m[1]])return{say:'Abriendo '+m[1],go:APPS[m[1]]};
+  m=raw.match(/^(?:amaya,? )?(?:busca|buscar|búscame|buscame)\s+(.+)/i);
+  if(m)return{say:'Buscando '+m[1],go:'https://www.google.com/search?q='+encodeURIComponent(m[1])};
+  return null;
+}
+
+/* ---------- Cerebro ---------- */
+async function brain(text){
+  history.push({role:'user',content:text});history=history.slice(-10);
+  const model=cfg.model||MODELS[cfg.prov];
+  let out;
+  if(cfg.prov==='claude'){
+    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'x-api-key':cfg.key,'anthropic-version':'2023-06-01','content-type':'application/json','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model,max_tokens:250,system:SYS,messages:history})});
+    const d=await r.json();if(!r.ok)throw new Error(d.error?.message||r.status);
+    out=d.content.map(c=>c.text||'').join(' ');
+  }else{
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.key)}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({systemInstruction:{parts:[{text:SYS}]},contents:history.map(h=>({role:h.role==='user'?'user':'model',parts:[{text:h.content}]})),generationConfig:{maxOutputTokens:250}})});
+    const d=await r.json();if(!r.ok)throw new Error(d.error?.message||r.status);
+    out=d.candidates?.[0]?.content?.parts?.map(p=>p.text).join(' ')||'';
+  }
+  out=out.replace(/[*#_`>]/g,'').trim()||'Perdona, me quedé sin palabras.';
+  history.push({role:'assistant',content:out});
+  return out;
+}
+
+async function handle(text){
+  $('said').textContent='Tú: '+text;
+  const l=local(text);
+  if(l){$('reply').textContent=l.say;await speak(l.say);if(l.go)location.href=l.go;return}
+  if(!cfg.key){const s='Para conversar necesito mi cerebro. Pon la clave en ajustes, el botón de la rueda.';$('reply').textContent=s;speak(s);return}
+  setMode('think');
+  try{const a=await brain(text);$('reply').textContent=a;await speak(a)}
+  catch(e){setMode('idle');const s='No pude conectarme ahora mismo.';$('reply').textContent=s+' ('+String(e.message).slice(0,120)+')';speak(s)}
+}
+$('f').addEventListener('submit',e=>{e.preventDefault();const v=$('txt').value.trim();if(v){$('txt').value='';handle(v)}});
+
+/* ---------- Ajustes ---------- */
+function openCfg(){$('prov').value=cfg.prov;$('key').value=cfg.key;$('model').value=cfg.model||MODELS[cfg.prov];loadVoices();$('cfg').classList.add('on')}
+$('gear').addEventListener('click',openCfg);
+$('prov').addEventListener('change',()=>{$('model').value=MODELS[$('prov').value]});
+$('test').addEventListener('click',()=>{cfg.voice=(voices[+$('voice').value]||{}).name||'';speak('Hola, soy Amaya. Así sueno.')});
+$('save').addEventListener('click',()=>{
+  cfg={prov:$('prov').value,key:$('key').value.trim(),model:$('model').value.trim(),voice:(voices[+$('voice').value]||{}).name||''};
+  for(const k in cfg)store.set(k,cfg[k]);
+  history=[];$('cfg').classList.remove('on');speak('Listo, ya estoy configurada.');
+});
+$('cfg').addEventListener('click',e=>{if(e.target.id==='cfg')$('cfg').classList.remove('on')});
+}
+</script>
+<script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
+</body>
+</html>
